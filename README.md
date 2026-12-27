@@ -56,6 +56,26 @@ uv run pingcode-mcp --transport streamable-http --host 127.0.0.1 --port 8000
 }
 ```
 
+## Docker 部署与运行
+
+构建镜像：
+
+```bash
+docker build -t pingcode-mcp .
+```
+
+以 Streamable HTTP 模式运行（默认，监听 `8000` 端口）：
+
+```bash
+docker run --rm -p 8000:8000 --env-file .env pingcode-mcp
+```
+
+以 `stdio` 模式运行（供本地 MCP 客户端通过标准输入输出接入）：
+
+```bash
+docker run --rm -i --env-file .env pingcode-mcp --transport stdio
+```
+
 ## 已封装的 MCP Tools（共 11 个）
 
 ### 鉴权（2 个）
