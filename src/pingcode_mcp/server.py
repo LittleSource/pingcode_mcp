@@ -8,12 +8,24 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass
 
 import httpx
+import uvicorn
 from mcp.server.mcpserver import MCPServer
+from starlette.requests import Request
+from starlette.responses import JSONResponse
+from starlette.types import ASGIApp
 
 from pingcode_mcp.auth import EnterpriseTokenManager
 from pingcode_mcp.client import PingCodeClient
 from pingcode_mcp.config import PingCodeSettings
+from pingcode_mcp.errors import PingCodeConfigError
+from pingcode_mcp.http_auth import (
+    BearerAuthMiddleware,
+    build_transport_security,
+    is_loopback_host,
+)
 from pingcode_mcp.tools import register_auth_tools, register_workitem_tools
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -58,7 +70,52 @@ def create_server(settings: PingCodeSettings | None = None) -> MCPServer:
     )
     register_auth_tools(mcp)
     register_workitem_tools(mcp)
+
+    @mcp.custom_route("/health", methods=["GET"])
+    async def health(_request: Request) -> JSONResponse:
+        return JSONResponse({"status": "ok"})
+
     return mcp
+
+
+def validate_http_auth_policy(
+    settings: PingCodeSettings,
+    *,
+    host: str,
+    allow_unauthenticated: bool,
+) -> None:
+    """Enforce inbound Bearer token auth on non-loopback streamable-http binds."""
+    if settings.get_mcp_auth_tokens():
+        return
+    if not is_loopback_host(host) and not allow_unauthenticated:
+        raise PingCodeConfigError(
+            "Refusing to bind streamable-http to non-loopback host "
+            f"'{host}' without PINGCODE_MCP_AUTH_TOKEN. "
+            "Set PINGCODE_MCP_AUTH_TOKEN or pass --allow-unauthenticated explicitly."
+        )
+    logger.warning(
+        "streamable-http is running without inbound Bearer auth (host=%s). "
+        "Set PINGCODE_MCP_AUTH_TOKEN before exposing this service beyond localhost.",
+        host,
+    )
+
+
+def create_streamable_http_app(
+    server: MCPServer,
+    settings: PingCodeSettings,
+    *,
+    host: str = "127.0.0.1",
+) -> ASGIApp:
+    """Build the ASGI app for streamable-http with optional Bearer auth and Host/Origin checks."""
+    transport_security = build_transport_security(settings)
+    app: ASGIApp = server.streamable_http_app(
+        host=host,
+        transport_security=transport_security,
+    )
+    tokens = settings.get_mcp_auth_tokens()
+    if tokens:
+        app = BearerAuthMiddleware(app, tokens)
+    return app
 
 
 def _configure_logging() -> None:
@@ -95,12 +152,28 @@ def main() -> None:
         default=8000,
         help="Bind port for streamable-http transport (default: 8000).",
     )
+    parser.add_argument(
+        "--allow-unauthenticated",
+        action="store_true",
+        help="Allow streamable-http on non-loopback hosts without PINGCODE_MCP_AUTH_TOKEN.",
+    )
     args = parser.parse_args()
 
     _configure_logging()
-    server = create_server()
+    settings = PingCodeSettings()
+    server = create_server(settings)
     if args.transport == "streamable-http":
-        server.run(transport="streamable-http", host=args.host, port=args.port)
+        try:
+            validate_http_auth_policy(
+                settings,
+                host=args.host,
+                allow_unauthenticated=args.allow_unauthenticated,
+            )
+        except PingCodeConfigError as exc:
+            logger.error("%s", exc)
+            sys.exit(2)
+        app = create_streamable_http_app(server, settings, host=args.host)
+        uvicorn.run(app, host=args.host, port=args.port, log_level="info")
     else:
         server.run(transport="stdio")
 

@@ -28,10 +28,36 @@ PINGCODE_CLIENT_SECRET=your_client_secret
 uv run pingcode-mcp
 ```
 
-如需以 Streamable HTTP 方式启动：
+如需以 Streamable HTTP 方式启动（公网/非本机回环地址部署时必须设置 `PINGCODE_MCP_AUTH_TOKEN`）：
 
 ```bash
-uv run pingcode-mcp --transport streamable-http --host 127.0.0.1 --port 8000
+export PINGCODE_MCP_AUTH_TOKEN="your-strong-random-token"
+uv run pingcode-mcp --transport streamable-http --host 0.0.0.0 --port 8000
+```
+
+> 仅监听本机回环地址（`127.0.0.1` / `localhost` / `::1`）时可不配置 `PINGCODE_MCP_AUTH_TOKEN`；若确实需要在内网无鉴权监听非回环地址，须显式传入 `--allow-unauthenticated`。
+
+### 入站鉴权与公网安全配置（Streamable HTTP）
+
+- `PINGCODE_MCP_AUTH_TOKEN`：调用方访问 `/mcp` 必须携带 `Authorization: Bearer <token>`；支持英文逗号分隔多个 Token，方便无停机轮换。
+- `PINGCODE_MCP_ALLOWED_HOSTS`：逗号分隔的合法 `Host` 头白名单（例如 `mcp.example.com,mcp.example.com:443`），用于反向代理域名防 DNS Rebinding。
+- `PINGCODE_MCP_ALLOWED_ORIGINS`：逗号分隔的合法 `Origin` 头白名单（例如 `https://mcp.example.com`）。
+- `GET /health`：免鉴权健康检查端点，返回 `{"status": "ok"}`。
+- 公网部署务必通过 Nginx / Caddy / Cloudflare 等反向代理终结 **HTTPS/TLS**。
+
+### 远程 MCP 客户端配置示例（Streamable HTTP）
+
+```json
+{
+  "mcpServers": {
+    "pingcode": {
+      "url": "https://mcp.example.com/mcp",
+      "headers": {
+        "Authorization": "Bearer your-strong-random-token"
+      }
+    }
+  }
+}
 ```
 
 ### MCP 客户端配置示例
@@ -64,7 +90,7 @@ uv run pingcode-mcp --transport streamable-http --host 127.0.0.1 --port 8000
 docker build -t pingcode-mcp .
 ```
 
-以 Streamable HTTP 模式运行（默认，监听 `8000` 端口）：
+以 Streamable HTTP 模式运行（默认监听 `0.0.0.0:8000`，请在 `.env` 中配置 `PINGCODE_MCP_AUTH_TOKEN`）：
 
 ```bash
 docker run --rm -p 8000:8000 --env-file .env pingcode-mcp

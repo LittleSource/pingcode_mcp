@@ -25,6 +25,10 @@ class PingCodeSettings(BaseSettings):
     max_retries: int = Field(default=2, ge=0)
     max_retry_wait_seconds: float = Field(default=15.0, ge=0)
     token_refresh_buffer_seconds: int = Field(default=300, ge=0)
+    # Optional inbound security settings for streamable-http transport
+    mcp_auth_token: SecretStr | None = None
+    mcp_allowed_hosts: str | None = None
+    mcp_allowed_origins: str | None = None
 
     @field_validator("api_base_url")
     @classmethod
@@ -67,3 +71,22 @@ class PingCodeSettings(BaseSettings):
             )
         assert self.client_id is not None
         return self.client_id, secret_value
+
+    def get_mcp_auth_tokens(self) -> tuple[str, ...]:
+        """Return configured inbound Bearer tokens (comma-separated for rotation)."""
+        if self.mcp_auth_token is None:
+            return ()
+        raw = self.mcp_auth_token.get_secret_value()
+        return tuple(part.strip() for part in raw.split(",") if part.strip())
+
+    def get_allowed_hosts(self) -> list[str]:
+        """Return configured allowed Host header values for DNS rebinding protection."""
+        if not self.mcp_allowed_hosts:
+            return []
+        return [part.strip() for part in self.mcp_allowed_hosts.split(",") if part.strip()]
+
+    def get_allowed_origins(self) -> list[str]:
+        """Return configured allowed Origin header values for DNS rebinding protection."""
+        if not self.mcp_allowed_origins:
+            return []
+        return [part.strip() for part in self.mcp_allowed_origins.split(",") if part.strip()]
